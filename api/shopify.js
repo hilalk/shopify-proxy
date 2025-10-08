@@ -27,7 +27,6 @@ export default async function handler(req, res) {
     const SHOP = "getthetote.myshopify.com";
     const API = `https://${SHOP}/api/2024-07/graphql.json`;
 
-    // Some platforms send req.body as a string — normalize to object
     const body =
       typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body;
 
@@ -41,8 +40,19 @@ export default async function handler(req, res) {
     });
 
     const text = await r.text();
+
+    // 🔎 log to Vercel Runtime Logs
+    console.log("SHOPIFY RESPONSE", {
+      status: r.status,
+      ok: r.ok,
+      url: API,
+      bodyPreview: text.slice(0, 300),
+    });
+
+    // pass response through
     res.status(r.status).send(text);
   } catch (e) {
+    console.error("PROXY ERROR", e);
     res.status(500).json({ error: "proxy_failed", detail: String(e?.message || e) });
   }
 }
