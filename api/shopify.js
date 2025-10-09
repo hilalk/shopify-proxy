@@ -1,31 +1,28 @@
-// /api/shopify.js — Robust CORS + Shopify Storefront proxy
+// /api/shopify.js — Minimal, robust CORS + Shopify Storefront proxy
 
 export default async function handler(req, res) {
-  const ORIGIN = req.headers.origin || "*";
-
-  // Always set CORS
-  res.setHeader("Access-Control-Allow-Origin", ORIGIN);
-  res.setHeader("Vary", "Origin"); // so different origins cache separately
+  // CORS: always set, for every method
+  res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS, GET");
   res.setHeader(
     "Access-Control-Allow-Headers",
     "Content-Type, Authorization, X-Requested-With, X-Shopify-Storefront-Access-Token"
   );
-  res.setHeader("Access-Control-Max-Age", "86400");
+  res.setHeader("Access-Control-Max-Age", "86400"); // cache preflight 24h
 
-  // --- Preflight (very important) ---
+  // Preflight
   if (req.method === "OPTIONS") {
     return res.status(200).end();
   }
 
-  // Env check early
+  // Env + config
   const SHOP = "getthetote.myshopify.com";
   const TOKEN = process.env.SHOPIFY_STOREFRONT_TOKEN;
   if (!TOKEN) {
     return res.status(500).json({ error: "Missing env SHOPIFY_STOREFRONT_TOKEN" });
   }
 
-  // Health check
+  // Health
   if (req.method === "GET") {
     return res.status(200).json({ ok: true, shop: SHOP, tokenPresent: true });
   }
@@ -50,14 +47,9 @@ export default async function handler(req, res) {
     });
 
     const text = await upstream.text();
-    // Log to Vercel → Runtime Logs
-    console.log("SHOPIFY RESPONSE", {
-      status: upstream.status,
-      ok: upstream.ok,
-      preview: text.slice(0, 300),
-    });
+    console.log("SHOPIFY RESPONSE", { status: upstream.status, ok: upstream.ok, preview: text.slice(0, 300) });
 
-    // Pass JSON or raw text through (but keep our CORS headers)
+    // Pass through as JSON when possible
     try {
       const json = text ? JSON.parse(text) : null;
       if (!upstream.ok) return res.status(upstream.status).json(json ?? { error: "upstream_error" });
