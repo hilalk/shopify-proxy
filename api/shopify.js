@@ -1,6 +1,7 @@
-// api/shopify.js
+// /api/shopify.js — Vercel serverless proxy for Shopify Storefront (Headless)
+
 export default async function handler(req, res) {
-  // Very permissive CORS to satisfy Framer preview + any custom headers
+  // CORS
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS, GET");
   res.setHeader(
@@ -11,12 +12,19 @@ export default async function handler(req, res) {
 
   // Preflight
   if (req.method === "OPTIONS") {
-    return res.status(204).end();
+    return res.status(200).end();
   }
 
-  // Health check (GET): lets you hit /api/shopify in a browser
+  // Env kontrolü
+  const SHOP = "getthetote.myshopify.com";
+  const TOKEN = process.env.SHOPIFY_STOREFRONT_TOKEN;
+  if (!TOKEN) {
+    return res.status(500).json({ error: "Missing env SHOPIFY_STOREFRONT_TOKEN" });
+  }
+
+  // Health check
   if (req.method === "GET") {
-    return res.status(200).json({ ok: true });
+    return res.status(200).json({ ok: true, shop: SHOP, tokenPresent: true });
   }
 
   if (req.method !== "POST") {
@@ -24,35 +32,45 @@ export default async function handler(req, res) {
   }
 
   try {
-    const SHOP = "getthetote.myshopify.com";
-    const API = `https://${SHOP}/api/2024-07/graphql.json`;
+    const API = `https://${SHOP}/api/2024-10/graphql.json`; // ↑ versiyon güncel
+    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body;
+    const { query, variables } = body || {};
+    if (!query) {
+      return res.status(400).json({ error: "Missing GraphQL 'query' in body" });
+    }
 
-    const body =
-      typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body;
-
-    const r = await fetch(API, {
+    const upstream = await fetch(API, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Shopify-Storefront-Access-Token": process.env.SHOPIFY_STOREFRONT_TOKEN,
+        "X-Shopify-Storefront-Access-Token": TOKEN,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ query, variables }),
     });
 
-    const text = await r.text();
+    // Güvenli parse (Shopify bazen boş body ile dönebilir)
+    let json = null;
+    const text = await upstream.text();
+    try { json = text ? JSON.parse(text) : null; } catch { /* ignore */ }
 
-    // 🔎 log to Vercel Runtime Logs
+    // Log (Runtime Logs’ta göreceksin)
     console.log("SHOPIFY RESPONSE", {
-      status: r.status,
-      ok: r.ok,
+      status: upstream.status,
+      ok: upstream.ok,
       url: API,
-      bodyPreview: text.slice(0, 300),
+      preview: text.slice(0, 300),
     });
 
-    // pass response through
-    res.status(r.status).send(text);
+    // Hata geçişi
+    if (!upstream.ok) {
+      return res.status(upstream.status).send(text || JSON.stringify({ error: "upstream_failed" }));
+    }
+
+    // JSON varsa JSON döndür, yoksa raw text
+    if (json) return res.status(200).json(json);
+    return res.status(200).send(text);
   } catch (e) {
     console.error("PROXY ERROR", e);
-    res.status(500).json({ error: "proxy_failed", detail: String(e?.message || e) });
+    return res.status(500).json({ error: "proxy_failed", detail: String(e?.message || e) });
   }
 }
